@@ -4,18 +4,30 @@
     <string name="setup_tagline">手机键盘桥 · 局域网打字</string>
     <string name="setup_title">连接电脑</string>
     <string name="setup_sub">扫电脑上 PKB 窗口的二维码，或把手机地址整条粘贴进来</string>
+    <string name="call_title">电脑呼叫（系统通知）</string>
+    <string name="call_status_checking">检查中…</string>
+    <string name="call_enable">一键开启</string>
+    <string name="call_enable_recheck">重新检查</string>
+    <string name="call_status_ready">已开启：电脑点「打开打字界面」时，手机会弹通知、响铃、震动。</string>
+    <string name="call_status_partial">%1$s 点「一键开启」修好剩下的。</string>
+    <string name="call_need_notif">通知权限未允许</string>
+    <string name="call_need_battery">后台被系统限制（省电优化）</string>
+    <string name="call_need_service">后台服务没在跑</string>
+    <string name="call_no_pc">还没连电脑，连上后才能收到呼叫</string>
+    <string name="call_pc_unreachable">连不上电脑（心跳失败），检查电脑上的 PKB 是否在运行</string>
+    <string name="call_test_hint">连上后在电脑的设备列表点一下本机就能测试</string>
     <string name="setup_net_hint">网络怎么连：同一 Wi‑Fi，或电脑连你手机开的热点（都行）</string>
     <string name="setup_tip">手机和电脑要能互相访问：同一个 Wi‑Fi，或者电脑连手机热点</string>
     <string name="setup_help_toggle">连接条件与常见问题</string>
     <string name="setup_help_hide">收起说明</string>
-    <string name="setup_help_body">支持的三种连法，任选一种：\n\n1）同一个 Wi‑Fi\n手机和电脑连同一个路由器。注意：校园网、公司网、酒店网常开「设备隔离」，会连不上。\n\n2）电脑连手机热点（最稳，推荐）\n手机打开「个人热点」，让电脑连上这个热点。手机自己的 Wi‑Fi 可以关掉，走流量也行。\n\n3）手机连电脑热点\n电脑开移动热点，手机连上电脑的热点，效果同上。\n\n每次都要做的三件事：\n· 电脑上的 PKB 保持运行（关窗口会缩到托盘继续跑）\n· 第一次连时，Windows 防火墙弹窗要点「允许」，并且勾上「专用网络」\n· 手机上看不到电脑，或者换了 Wi‑Fi／热点，IP 会变，重新扫一次电脑上的二维码即可\n\n连上之后手机页面上如果一片空白，点右上角「修改地址」就能回到这一页，重新扫码。</string>
+    <string name="setup_help_body">支持的三种连法，任选一种：\n\n1）同一个 Wi‑Fi\n手机和电脑连同一个路由器。注意：校园网、公司网、酒店网常开「设备隔离」，会连不上。\n\n2）电脑连手机热点（最稳，推荐）\n手机打开「个人热点」，让电脑连上这个热点。手机自己的 Wi‑Fi 可以关掉，走流量也行。\n\n3）手机连电脑热点\n电脑开移动热点，手机连上电脑的热点，效果同上。\n\n每次都要做的三件事：\n· 电脑上的 PKB 保持运行（关窗口会缩到托盘继续跑）\n· 第一次连时，Windows 防火墙弹窗要点「允许」，并且勾上「专用网络」\n· 手机上看不到电脑，或者换了 Wi‑Fi／热点，IP 会变，重新扫一次电脑上的二维码即可\n\n连上之后手机页面上如果一片空白，点右上角「连接页」就能回到这一页，重新扫码。</string>
     <string name="setup_hint">把电脑上显示的手机地址整条粘贴到这里，例如：\nhttp://192.168.1.5:3004/?t=abc123</string>
     <string name="setup_address">电脑地址</string>
     <string name="setup_connect">连接</string>
     <string name="setup_resume">继续上次的连接</string>
     <string name="setup_qr">扫码连接</string>
     <string name="setup_scan">扫描局域网</string>
-    <string name="setup_change">修改地址</string>
+    <string name="setup_change">连接页</string>
     <string name="setup_manual_toggle">手动输入地址 / 扫描局域网</string>
     <string name="setup_manual_hide">收起手动输入</string>
     <string name="qr_hint">把电脑 PKB 窗口里的二维码放进框内</string>
@@ -27,4 +39,51 @@
     <string name="notif_running">PKB 正在后台待命</string>
     <string name="notif_call_title">电脑呼叫</string>
     <string name="notif_call_body">点击打开打字界面</string>
+    <string name="shortcut_clip_short">发剪贴板</string>
+    <string name="shortcut_clip_long">把剪贴板内容发送到电脑</string>
+    <string name="entry_history">发送历史</string>
+
+    <string name="history_title">发送历史</string>
+    <string name="history_sub">只记录 App 内发起的分享和剪贴板发送；网页里发送的记录在电脑端。</string>
+    <string name="history_clear">清空</string>
+    <string name="history_empty">还没有通过 App 发送过内容</string>
+
+
+    <string name="shortcut_history_short">发送历史</string>
+    <string name="shortcut_history_long">查看 App 发送历史</string>
+    <string name="entry_update">检查更新</string>
+    <string name="tools_checking">正在检查…</string>
+    <string name="tools_check_failed">检查失败：%1$s</string>
+    <string name="tools_update_title">发现新版本</string>
+    <string name="tools_dialog_current">当前版本 %1$s ／ 最新版本 %2$s</string>
+    <string name="tools_dialog_tag">发布标签 %1$s</string>
+    <string name="tools_latest_toast">已是最新版本</string>
+    <string name="tools_open_page">打开发布页</string>
+    <string name="tools_later">稍后</string>
+    <string name="tools_no_link">没有可打开的链接</string>
+
+    <string name="about_oss_title">开源项目 · 欢迎 Star</string>
+    <string name="about_oss_body">PKB 完全开源，代码都在 GitHub 上。如果你觉得好用，去仓库点个 Star 就是最好的支持。</string>
+    <string name="about_repo_url">github.com/NanMingMeng/phone-keyboard-bridge</string>
+    <string name="about_star_btn">去点 Star</string>
+    <string name="about_star_toast">正在打开 GitHub 页面…</string>
+    <string name="about_url_copied">仓库地址已复制，可以发给朋友</string>
+    <string name="err_open_failed">打不开这个地址</string>
+    <string name="err_open_failed_detail">打不开这个地址（%1$s）</string>
+    <string name="err_http">电脑返回 HTTP %1$d，地址或令牌可能已失效</string>
+    <string name="hint_no_saved">还没有保存过地址，先扫码吧。</string>
+    <string name="hint_last_failed">上次没连上 %1$s。换了网络或热点后 IP 会变，请重新扫电脑上的二维码，或点「连接」重试。</string>
+    <string name="hint_called_not_connected">电脑在叫你，但还没连过电脑。先扫码连上，之后就能直接被叫醒。</string>
+    <string name="hint_back_to_setup">已回到连接页。点「继续上次的连接」可直接回到打字界面，或重新扫码换电脑。</string>
+    <string name="hint_fail_back">%1$s。已回到连接页：确认电脑上的 PKB 正在运行、手机和电脑在同一网络（同一 Wi‑Fi，或电脑连你手机的热点），再重新扫码或点「连接」。</string>
+    <string name="toast_scanned">已扫码：%1$s</string>
+    <string name="err_bad_address">地址不对。需要形如 http://192.168.1.5:3004/?t=abc123</string>
+    <string name="err_no_host">地址里没有主机名</string>
+    <string name="hint_connecting">正在连接 %1$s:%2$d …</string>
+    <string name="err_unreachable">连不上 %1$s:%2$d。依次检查：① 电脑上的 PKB 正在运行；② 手机和电脑在同一网络（同一 Wi‑Fi，或电脑连你手机开的热点）；③ Windows 防火墙允许了 PKB；④ 换过网络或热点后 IP 会变，重新扫电脑上的二维码。</string>
+    <string name="err_no_wifi">没有连上 Wi-Fi。请先让手机和电脑连同一个 Wi-Fi。</string>
+    <string name="hint_scanning">正在扫描 %1$s.x 网段，大约 10 秒…</string>
+    <string name="err_scan_none">没找到电脑。确认电脑上的 PKB 正在运行，且手机和电脑在同一网络（同一 Wi‑Fi，或电脑连你手机的热点）。校园网、公司网常禁止设备互连，这种情况用手机热点最稳。</string>
+    <string name="hint_scan_found_auto">找到 %1$d 台电脑，已自动填好地址，点「连接」即可。</string>
+    <string name="hint_scan_found_manual">找到 %1$d 台电脑。第一次使用需要把电脑上显示的完整地址粘贴进来（含令牌）。</string>
 </resources>

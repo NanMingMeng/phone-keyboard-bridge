@@ -21,19 +21,6 @@
 - App 图标与名称与电脑端 PKB 保持一致（自适应图标，深色/浅色启动器通用）
 - **连不上不会白屏**：连之前先探 1.5 秒端口，失败或网页加载出错都会退回连接页并给出排查提示
 
-## 发布约定（重要）
-
-安卓版的 Release 标签**必须**用 `android-vX.Y.Z` 格式（例如 `android-v1.0.7`），不要用 `v0.x.y`。
-
-原因：桌面版的自动更新会扫描仓库所有 Release，挑出带 `PKB.exe` 的最新版本。如果安卓版用了 `v0.x.y` 这种标签，会被当成桌面版的新版本，桌面版去里面找不到 `PKB.exe`，就会报「最新版本缺少 PKB.exe」。
-
-另外建议把安卓版的 Release 标记为「预发布（Pre-release）」，双重保险。
-
-| 发什么 | 标签格式 | 预发布 |
-|---|---|---|
-| 桌面版 | `v0.3.7` | 否 |
-| 安卓版 | `android-v1.0.8` | 是 |
-
 ## 环境要求
 
 - Android 8.0（API 26）及以上
@@ -44,8 +31,6 @@
 > 说明：之所以是 compileSdk 34 而不是 35，是因为部分自编译的 aarch64 aapt2 读不了 platform-35 的 `android.jar`（`RES_TABLE_TYPE_TYPE entry offsets overlap`）。如果本机 aapt2 正常，可以自行改回 35。
 
 ## 构建
-
-> 本仓库**不带** `gradle/wrapper/gradle-wrapper.jar`（二进制不入库）：用 Android Studio 打开 `android/` 目录，首次会自动生成 wrapper；本机已有 Gradle 时也可以先执行 `gradle wrapper --gradle-version 8.9` 生成，再跑下面的命令。
 
 ```bash
 # 1. 写 SDK 路径

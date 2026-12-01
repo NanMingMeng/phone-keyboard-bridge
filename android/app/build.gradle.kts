@@ -30,8 +30,8 @@ android {
         applicationId = "com.nanming.pkb"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.0.7"
+        versionCode = 41
+        versionName = "1.6.3"
     }
 
     signingConfigs {
@@ -71,4 +71,6 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.camera:camera-view:1.3.4")
     implementation("com.google.zxing:core:3.5.3")
+
+    testImplementation("junit:junit:4.13.2")
 }

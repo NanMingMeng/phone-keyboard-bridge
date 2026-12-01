@@ -55,7 +55,30 @@
                 android:textColor="#76839A"
                 android:textSize="12sp" />
 
-            <com.google.android.material.card.MaterialCardView
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:gravity="center"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/updateBtn"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="8dp"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:paddingLeft="12dp"
+                    android:paddingRight="12dp"
+                    android:text="@string/entry_update"
+                    android:textColor="#5B6B85"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+                            <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="18dp"
@@ -260,29 +283,105 @@
                         android:textSize="13sp" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
+
+            <!-- 开源信息：项目地址 + 引导 Star -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                app:cardBackgroundColor="#FFFFFF"
+                app:cardCornerRadius="22dp"
+                app:cardElevation="2dp"
+                app:strokeColor="#E6ECF7"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="18dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/about_oss_title"
+                        android:textColor="#15223A"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:lineSpacingExtra="3dp"
+                        android:text="@string/about_oss_body"
+                        android:textColor="#76839A"
+                        android:textSize="12sp" />
+
+                    <TextView
+                        android:id="@+id/repoUrl"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:background="#F4F8FF"
+                        android:paddingLeft="12dp"
+                        android:paddingTop="10dp"
+                        android:paddingRight="12dp"
+                        android:paddingBottom="10dp"
+                        android:text="@string/about_repo_url"
+                        android:textColor="#1D4FD8"
+                        android:textIsSelectable="true"
+                        android:textSize="12sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/starBtn"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:layout_gravity="end"
+                        android:layout_marginTop="12dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:paddingLeft="16dp"
+                        android:paddingRight="16dp"
+                        android:text="@string/about_star_btn"
+                        android:textColor="#1D4FD8"
+                        android:textSize="13sp"
+                        app:backgroundTint="#F1F6FF"
+                        app:cornerRadius="20dp"
+                        app:strokeColor="#C9D6EE"
+                        app:strokeWidth="1dp" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
     </ScrollView>
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/changeBtn"
-        style="@style/Widget.Material3.Button.TextButton"
+        style="@style/Widget.Material3.Button.TonalButton"
         android:layout_width="wrap_content"
-        android:layout_height="36dp"
+        android:layout_height="40dp"
         android:layout_gravity="top|end"
         android:layout_margin="10dp"
+        android:contentDescription="@string/setup_change"
+        android:elevation="6dp"
         android:insetTop="0dp"
         android:insetBottom="0dp"
         android:minWidth="0dp"
-        android:paddingLeft="12dp"
-        android:paddingRight="12dp"
+        android:paddingLeft="14dp"
+        android:paddingRight="14dp"
         android:text="@string/setup_change"
-        android:textColor="#5B6B85"
-        android:textSize="12sp"
+        android:textColor="#1D4FD8"
+        android:textSize="13sp"
         android:visibility="gone"
+        app:backgroundTint="#F1F6FF"
+        app:cornerRadius="20dp"
         app:icon="@drawable/ic_link"
         app:iconGravity="textStart"
         app:iconPadding="6dp"
-        app:iconSize="14dp"
-        app:iconTint="#5B6B85" />
+        app:iconSize="16dp"
+        app:iconTint="#1D4FD8"
+        app:strokeColor="#C9D6EE"
+        app:strokeWidth="1dp" />
 
 </FrameLayout>

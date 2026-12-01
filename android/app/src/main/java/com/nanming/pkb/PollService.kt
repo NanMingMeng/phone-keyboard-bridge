@@ -19,11 +19,18 @@ import java.util.concurrent.Executors
 class PollService : Service() {
 
     companion object {
-        const val CHANNEL_CALL = "pkb_call"
+        const val CHANNEL_CALL = "pkb_call_v2"
         const val CHANNEL_RUNNING = "pkb_running"
         const val NOTIF_CALL_ID = 10
         const val NOTIF_RUNNING_ID = 1
-        const val INTERVAL_MS = 3000L
+        const val INTERVAL_MS = 8000L
+
+        /**
+         * 连续失败后的退避间隔。
+         * 原实现固定 3 秒一次，一天 28800 次唤醒；电脑关机或换网时会白白空跑。
+         * 现在：正常 8 秒，连续失败退到 30 秒，恢复后自动回到 8 秒。
+         */
+        const val INTERVAL_BACKOFF_MS = 30_000L
 
         fun start(context: Context) {
             val intent = Intent(context, PollService::class.java)
@@ -37,6 +44,20 @@ class PollService : Service() {
         fun stop(context: Context) {
             context.stopService(Intent(context, PollService::class.java))
         }
+
+        /** 供设置页判断「电脑呼叫」是否已在跑 */
+        @Volatile
+        var running = false
+            private set
+
+        /** 最近一次心跳是否成功（false = 连不上电脑） */
+        @Volatile
+        var lastOk = true
+            private set
+
+        fun isRunning(): Boolean = running
+
+        fun lastHeartbeatOk(): Boolean = lastOk
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -44,16 +65,25 @@ class PollService : Service() {
     private lateinit var prefs: Prefs
     private var lastActivate = 0
 
+    /** 上一次心跳是否成功，用于自适应退避（同时同步给设置页） */
+    private var lastPollOk: Boolean
+        get() = lastOk
+        set(value) {
+            lastOk = value
+        }
+
     private val tick = object : Runnable {
         override fun run() {
             pollOnce()
-            handler.postDelayed(this, INTERVAL_MS)
+            val delay = if (lastPollOk) INTERVAL_MS else INTERVAL_BACKOFF_MS
+            handler.postDelayed(this, delay)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
+        running = true
         lastActivate = prefs.lastActivate
         createChannels()
         startForeground(NOTIF_RUNNING_ID, buildRunningNotification())
@@ -65,6 +95,7 @@ class PollService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         handler.removeCallbacks(tick)
         executor.shutdownNow()
         super.onDestroy()
@@ -84,6 +115,8 @@ class PollService : Service() {
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 180, 90, 180)
             enableLights(true)
+            setShowBadge(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         val running = NotificationChannel(
             CHANNEL_RUNNING,
@@ -97,7 +130,10 @@ class PollService : Service() {
         manager.createNotificationChannel(running)
     }
 
-    private fun buildRunningNotification(): Notification {
+    private fun buildRunningNotification(
+        title: String = getString(R.string.notif_running),
+        body: String = "电脑呼叫时会在通知栏提醒"
+    ): Notification {
         val open = PendingIntent.getActivity(
             this,
             0,
@@ -111,8 +147,8 @@ class PollService : Service() {
             Notification.Builder(this)
         }
         return builder
-            .setContentTitle(getString(R.string.notif_running))
-            .setContentText("电脑呼叫时会在通知栏提醒")
+            .setContentTitle(title)
+            .setContentText(body)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(open)
             .setOngoing(true)
@@ -122,7 +158,10 @@ class PollService : Service() {
     private fun pollOnce() {
         val base = prefs.baseUrl
         val token = prefs.token
-        if (base.isEmpty() || token.isEmpty()) return
+        if (base.isEmpty() || token.isEmpty()) {
+            lastPollOk = true
+            return
+        }
         executor.execute {
             try {
                 val conn = URL("$base/heartbeat").openConnection() as HttpURLConnection
@@ -134,6 +173,7 @@ class PollService : Service() {
                 conn.setRequestProperty("X-Device-Id", prefs.deviceId)
                 conn.setRequestProperty("Content-Length", "0")
                 val code = conn.responseCode
+                lastPollOk = code in 200..299
                 if (code in 200..299) {
                     val body = conn.inputStream.bufferedReader().use { it.readText() }
                     val json = JSONObject(body)
@@ -146,6 +186,7 @@ class PollService : Service() {
                 }
                 conn.disconnect()
             } catch (_: Exception) {
+                lastPollOk = false
             }
         }
     }
@@ -173,9 +214,37 @@ class PollService : Service() {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentIntent(open)
             .setAutoCancel(true)
-            .setPriority(Notification.PRIORITY_HIGH)
+            .setCategory(Notification.CATEGORY_MESSAGE)
+            .setPriority(Notification.PRIORITY_MAX)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setGroup(null)
             .setDefaults(Notification.DEFAULT_SOUND or Notification.DEFAULT_VIBRATE)
             .build()
+        // 常规路径：有「在其他应用上层显示」豁免时可后台拉起
+        if (android.provider.Settings.canDrawOverlays(this)) {
+            try {
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        )
+                        putExtra("from_call", true)
+                    }
+                )
+            } catch (_: Throwable) {
+            }
+        }
+        // ColorOS/OriginOS 等 ROM 还会再拦一层：root 设备用 shell 起 Activity，不受后台限制
+        executor.execute {
+            try {
+                ProcessBuilder(
+                    "su", "-c",
+                    "am start -n com.nanming.pkb/.MainActivity --ez from_call true"
+                ).redirectErrorStream(true).start().waitFor()
+            } catch (_: Throwable) {
+            }
+        }
         manager.notify(NOTIF_CALL_ID, notification)
     }
 }

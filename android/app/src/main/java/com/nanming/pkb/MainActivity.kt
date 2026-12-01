@@ -2,15 +2,21 @@ package com.nanming.pkb
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
@@ -19,6 +25,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -30,6 +37,11 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : AppCompatActivity() {
+
+    private companion object {
+        /** 开源仓库地址（与 UpdateChecker 检查的仓库一致） */
+        const val REPO_URL = "https://github.com/NanMingMeng/phone-keyboard-bridge"
+    }
 
     private lateinit var prefs: Prefs
     private lateinit var webView: WebView
@@ -47,6 +59,34 @@ class MainActivity : AppCompatActivity() {
     private lateinit var manualToggle: Button
     private lateinit var manualBox: View
 
+    // 检查更新（原来在「功能合集」页，现移到主页）
+    private val updateHandler = Handler(Looper.getMainLooper())
+    private val updateWorker = Executors.newSingleThreadExecutor()
+    private var updateChecking = false
+    /**
+     * 注入到网页里的增强脚本，正文在 assets/inject.js（改脚本不用再动 Kotlin）。
+     *   1. 图片和文件可同时挂入附件队列（chip 显示清单，可单个移除）；
+     *   2. 发送前可核对：点图片 → 页面内放大预览；点文件 → 系统应用打开；
+     *   3. 点「粘贴到电脑」逐个发出附件并回报成功/失败，之后若输入框有文字也一并发出；
+     *   4. 修复电脑端 setBusy 漏掉文件按钮；input 支持 multiple。
+     */
+    private var autoSendJsCache: String? = null
+
+    private fun autoSendJs(): String {
+        autoSendJsCache?.let { return it }
+        val text = try {
+            assets.open("inject.js").bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            android.util.Log.e("PKB-INJECT", "读取 inject.js 失败: " + e.message)
+            ""
+        }
+        autoSendJsCache = text
+        return text
+    }
+
+    /** 网页 input type=file 的回调，同一时刻只能挂一个 */
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+
     private val scanPool = Executors.newFixedThreadPool(40)
     private val connectPool = Executors.newSingleThreadExecutor()
 
@@ -59,6 +99,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val notifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        PollService.start(this)
+    }
+
     private val cameraPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -68,6 +114,59 @@ class MainActivity : AppCompatActivity() {
             statusText.text = getString(R.string.qr_need_camera)
         }
     }
+
+    /** 网页选图片 / 选文件的结果回调 */
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val cb = filePathCallback
+        filePathCallback = null
+        if (cb != null) {
+            cb.onReceiveValue(chooserUris(result.resultCode, result.data))
+        }
+    }
+
+    /**
+     * 最近一次选择到的真实 content:// URI，按显示文件名索引。
+     * 预览文件时优先用它直接交给系统应用打开，不必把整个文件读成 base64 再过桥，
+     * 大文件（几十上百 MB）也就不会再卡死或 OOM。
+     */
+    private val pickedUris = java.util.LinkedHashMap<String, Uri>()
+
+    private fun chooserUris(resultCode: Int, data: Intent?): Array<Uri>? {
+        if (resultCode != RESULT_OK || data == null) {
+            return null
+        }
+        val clip = data.clipData
+        val uris: Array<Uri>? = if (clip != null && clip.itemCount > 0) {
+            Array(clip.itemCount) { clip.getItemAt(it).uri }
+        } else {
+            data.data?.let { arrayOf(it) }
+        }
+        uris?.forEach { rememberPickedUri(it) }
+        return uris
+    }
+
+    /** 记住一次选择的 URI，并取出它的显示文件名作为索引 */
+    private fun rememberPickedUri(uri: Uri) {
+        try {
+            var name: String? = null
+            contentResolver.query(
+                uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) { name = cursor.getString(idx) }
+                }
+            }
+            val key = name ?: uri.lastPathSegment ?: return
+            pickedUris[key] = uri
+        } catch (e: Exception) {
+        }
+    }
+
+    /** 供 JS 桥查询：按文件名找当初选择时的真实 URI */
+    fun findPickedUri(name: String): Uri? = pickedUris[name]
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -80,6 +179,14 @@ class MainActivity : AppCompatActivity() {
         addressInput = findViewById(R.id.addressInput)
         connectBtn = findViewById(R.id.connectBtn)
         qrBtn = findViewById(R.id.qrBtn)
+
+        findViewById<View>(R.id.updateBtn).setOnClickListener {
+            checkUpdate()
+        }
+
+        // 开源信息：点地址复制，点按钮打开仓库
+        findViewById<TextView>(R.id.repoUrl).setOnClickListener { copyRepoUrl() }
+        findViewById<View>(R.id.starBtn).setOnClickListener { openRepoPage() }
         resumeBtn = findViewById(R.id.resumeBtn)
         scanBtn = findViewById(R.id.scanBtn)
         changeBtn = findViewById(R.id.changeBtn)
@@ -96,7 +203,44 @@ class MainActivity : AppCompatActivity() {
             useWideViewPort = true
             loadWithOverviewMode = true
             mediaPlaybackRequiresUserGesture = false
+            // 内置页面版：页面从 assets 加载，需要允许 file:// 页面读文件并发跨域请求
+            allowFileAccess = true
+            allowFileAccessFromFileURLs = true
+            allowUniversalAccessFromFileURLs = true
         }
+        // 网页里的「选图片/拍照」和「发送文件」用的是 input type=file，
+        // Android WebView 默认不处理它，App 不实现 onShowFileChooser 就会点击无反应。
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                view: WebView?,
+                callback: ValueCallback<Array<Uri>>?,
+                params: FileChooserParams?
+            ): Boolean {
+                // 上一次没消费掉的回调必须先作废，否则会泄漏
+                filePathCallback?.onReceiveValue(null)
+                filePathCallback = callback
+                return try {
+                    val intent = params?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    fileChooserLauncher.launch(intent)
+                    true
+                } catch (e: Exception) {
+                    filePathCallback = null
+                    callback?.onReceiveValue(null)
+                    false
+                }
+            }
+
+            override fun onConsoleMessage(msg: android.webkit.ConsoleMessage?): Boolean {
+                android.util.Log.i("PKB-CONSOLE", (msg?.message() ?: "") + " @" + (msg?.lineNumber() ?: 0))
+                return true
+            }
+        }
+
+        webView.addJavascriptInterface(PreviewBridge(this), "PkbPreview")
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
@@ -105,6 +249,48 @@ class MainActivity : AppCompatActivity() {
                     statusText.text = ""
                 }
                 syncDeviceId(view)
+                // 注入后回读一次，确认脚本执行成功且按钮已插入（便于排查）
+                view?.evaluateJavascript(
+                    "(function(){['notifyBtn','enableNotifyBtn','guide'].forEach(function(id){" +
+                        "var e=document.getElementById(id); if(e){e.style.display='none';}});" +
+                        "var g=document.getElementById('guideClose'); if(g){g.click();}" +
+                        "})();", null
+                )
+                view?.evaluateJavascript(
+                    autoSendJs() + "\n;(function(){return 'attach=' + (window.__pkbAttach ? 1 : 0);})();"
+                ) { result ->
+                    android.util.Log.i("PKB-INJECT", "result=" + result)
+                }
+            }
+
+            /**
+             * 导航拦截：内置页面只应停留在 assets 里。
+             * 页面里若出现外链（或被打到别的站点），一律交系统浏览器打开，
+             * 避免打字界面被导航走、也避免 JS 桥暴露给外部页面。
+             */
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val target = request?.url ?: return false
+                val url = target.toString()
+
+                // assets 内部资源与页面内锚点：允许留在 WebView
+                if (url.startsWith("file:///android_asset/")) { return false }
+                if (url.startsWith("about:") || url.startsWith("javascript:")) { return false }
+                if (url.startsWith("data:")) { return false }
+                if (url.startsWith("blob:")) { return false }
+
+                // 与当前连接同一台电脑的请求（页面自身的接口调用）留在 WebView
+                val saved = prefs.url
+                if (saved.isNotEmpty()) {
+                    val savedHost = Uri.parse(saved).host
+                    if (!savedHost.isNullOrEmpty() && target.host == savedHost) { return false }
+                }
+
+                // 其余一律外部打开
+                openExternal(url)
+                return true
             }
 
             override fun onReceivedError(
@@ -116,7 +302,8 @@ class MainActivity : AppCompatActivity() {
                 if (request?.isForMainFrame == true) {
                     val detail = error?.description?.toString().orEmpty()
                     failBackToSetup(
-                        if (detail.isEmpty()) "打不开这个地址" else "打不开这个地址（$detail）"
+                        if (detail.isEmpty()) getString(R.string.err_open_failed)
+                        else getString(R.string.err_open_failed_detail, detail)
                     )
                 }
             }
@@ -128,7 +315,7 @@ class MainActivity : AppCompatActivity() {
             ) {
                 super.onReceivedHttpError(view, request, errorResponse)
                 if (request?.isForMainFrame == true) {
-                    failBackToSetup("电脑返回 HTTP ${errorResponse?.statusCode}，地址或令牌可能已失效")
+                    failBackToSetup(getString(R.string.err_http, errorResponse?.statusCode ?: -1))
                 }
             }
         }
@@ -140,7 +327,7 @@ class MainActivity : AppCompatActivity() {
             if (saved.isNotEmpty()) {
                 openUrl(saved)
             } else {
-                statusText.text = "还没有保存过地址，先扫码吧。"
+                statusText.text = getString(R.string.hint_no_saved)
             }
         }
         scanBtn.setOnClickListener { scanLan() }
@@ -173,7 +360,7 @@ class MainActivity : AppCompatActivity() {
             helpToggle.text = getString(R.string.setup_help_hide)
         }
 
-        requestNotificationPermission()
+        PermissionGuide.maybeGuide(this)
 
         if (prefs.url.isEmpty()) {
             showSetup()
@@ -183,7 +370,7 @@ class MainActivity : AppCompatActivity() {
                 openUrl(prefs.url)
             } else {
                 showSetup()
-                statusText.text = "上次没连上 ${prefs.baseUrl}。换了网络或热点后 IP 会变，请重新扫电脑上的二维码，或点「连接」重试。"
+                statusText.text = getString(R.string.hint_last_failed, prefs.baseUrl)
             }
         }
     }
@@ -191,19 +378,137 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         if (intent?.getBooleanExtra("from_call", false) == true) {
+            enterTypingPage()
+        }
+    }
+
+    /** 电脑点「打开打字界面」时调用：确保真的切到打字页，而不是只 reload 一个隐藏的 WebView */
+    private fun enterTypingPage() {
+        if (prefs.url.isEmpty()) {
+            showSetup()
+            statusText.text = getString(R.string.hint_called_not_connected)
+            return
+        }
+        if (webView.visibility != View.VISIBLE) {
+            addressInput.setText(prefs.url)
+            openUrl(prefs.url)
+        } else {
             webView.reload()
         }
     }
 
     @Deprecated("兼容旧版返回键行为")
     override fun onBackPressed() {
-        // 打字页按返回：页内有历史就回退，否则直接退到桌面。
-        // 连接信息留在本地，下次打开自动回到打字页，不用重新扫码。
-        if (webView.visibility == View.VISIBLE && webView.canGoBack()) {
-            webView.goBack()
+        // 打字页按返回 = 回连接页（可以扫码/换电脑）。
+        // 连接不丢：连接页有「继续上次的连接」，一下就能回到打字页。
+        if (webView.visibility == View.VISIBLE) {
+            if (webView.canGoBack()) {
+                webView.goBack()
+            } else {
+                showSetup()
+                statusText.text = getString(R.string.hint_back_to_setup)
+            }
         } else {
             @Suppress("DEPRECATION")
             super.onBackPressed()
+        }
+    }
+
+    override fun onDestroy() {
+        updateHandler.removeCallbacksAndMessages(null)
+        updateWorker.shutdownNow()
+        super.onDestroy()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        PermissionGuide.onResume(this)
+    }
+
+    // ---------- 开源信息 ----------
+
+    private fun copyRepoUrl() {
+        val cm = getSystemService(android.content.ClipboardManager::class.java)
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("PKB repo", REPO_URL))
+        Toast.makeText(this, getString(R.string.about_url_copied), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openRepoPage() {
+        Toast.makeText(this, getString(R.string.about_star_toast), Toast.LENGTH_SHORT).show()
+        openExternal(REPO_URL)
+    }
+
+    // ---------- 检查更新（原「功能合集」页，现放主页） ----------
+
+    private fun checkUpdate() {
+        if (updateChecking) {
+            return
+        }
+        updateChecking = true
+        statusText.text = getString(R.string.tools_checking)
+
+        updateWorker.execute {
+            var result: UpdateChecker.Result? = null
+            var error: String? = null
+            try {
+                result = UpdateChecker.check(this)
+            } catch (e: Exception) {
+                error = e.message ?: e.javaClass.simpleName
+            }
+            val r = result
+            val err = error
+            updateHandler.post {
+                updateChecking = false
+                statusText.text = ""
+                if (r == null) {
+                    val msg = String.format(getString(R.string.tools_check_failed), err ?: "")
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                } else {
+                    showUpdateResult(r)
+                }
+            }
+        }
+    }
+
+    private fun showUpdateResult(r: UpdateChecker.Result) {
+        if (r.hasUpdate) {
+            val message = StringBuilder()
+            message.append(
+                String.format(
+                    getString(R.string.tools_dialog_current),
+                    r.currentVersion, r.latestVersion
+                )
+            )
+            if (r.releaseTag.isNotBlank()) {
+                message.append("\n")
+                message.append(String.format(getString(R.string.tools_dialog_tag), r.releaseTag))
+            }
+            if (r.notes.isNotBlank()) {
+                message.append("\n\n")
+                message.append(r.notes.take(600))
+            }
+            AlertDialog.Builder(this)
+                .setTitle(R.string.tools_update_title)
+                .setMessage(message.toString())
+                .setPositiveButton(R.string.tools_open_page) { _, _ ->
+                    openExternal(if (r.apkUrl.isNotBlank()) r.apkUrl else r.pageUrl)
+                }
+                .setNegativeButton(R.string.tools_later, null)
+                .show()
+        } else {
+            Toast.makeText(this, getString(R.string.tools_latest_toast), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openExternal(url: String) {
+        if (url.isBlank()) {
+            Toast.makeText(this, getString(R.string.tools_no_link), Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (e: Exception) {
+            Toast.makeText(this, getString(R.string.tools_no_link), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -227,7 +532,7 @@ class MainActivity : AppCompatActivity() {
         manualBox.visibility = View.VISIBLE
         manualToggle.text = getString(R.string.setup_manual_hide)
         resumeBtn.visibility = if (prefs.url.isEmpty()) View.GONE else View.VISIBLE
-        statusText.text = "$reason。已回到连接页：确认电脑上的 PKB 正在运行、手机和电脑在同一网络（同一 Wi‑Fi，或电脑连你手机的热点），再重新扫码或点「连接」。"
+        statusText.text = getString(R.string.hint_fail_back, reason)
     }
 
     private fun startQrScan() {
@@ -251,14 +556,14 @@ class MainActivity : AppCompatActivity() {
         }
         addressInput.setText(parsed.third)
         statusText.text = ""
-        Toast.makeText(this, "已扫码：${parsed.first}", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, getString(R.string.toast_scanned, parsed.first), Toast.LENGTH_SHORT).show()
         connectTo(parsed.first, parsed.second, parsed.third)
     }
 
     private fun connectWithInput() {
         val parsed = parseAddress(addressInput.text.toString())
         if (parsed == null) {
-            statusText.text = "地址不对。需要形如 http://192.168.1.5:3004/?t=abc123"
+            statusText.text = getString(R.string.err_bad_address)
             return
         }
         connectTo(parsed.first, parsed.second, parsed.third)
@@ -276,11 +581,11 @@ class MainActivity : AppCompatActivity() {
         val uri = Uri.parse(url)
         val host = uri.host
         if (host.isNullOrEmpty()) {
-            failBackToSetup("地址里没有主机名")
+            failBackToSetup(getString(R.string.err_no_host))
             return
         }
         val port = if (uri.port > 0) uri.port else 3004
-        statusText.text = "正在连接 $host:$port …"
+        statusText.text = getString(R.string.hint_connecting, host, port)
         connectPool.execute {
             val reachable = try {
                 Socket().use { socket ->
@@ -294,7 +599,8 @@ class MainActivity : AppCompatActivity() {
                 if (reachable) {
                     statusText.text = ""
                     showWeb()
-                    webView.loadUrl(url)
+                    // 页面改用 App 内置 assets，电脑地址通过 u 参数传入
+                    webView.loadUrl("file:///android_asset/index.html?u=" + url)
                     PollService.start(this)
                 } else {
                     prefs.lastOk = false
@@ -302,10 +608,7 @@ class MainActivity : AppCompatActivity() {
                     addressInput.setText(url)
                     manualBox.visibility = View.VISIBLE
                     manualToggle.text = getString(R.string.setup_manual_hide)
-                    statusText.text =
-                        "连不上 $host:$port。依次检查：① 电脑上的 PKB 正在运行；" +
-                            "② 手机和电脑在同一网络（同一 Wi‑Fi，或电脑连你手机开的热点）；" +
-                            "③ Windows 防火墙允许了 PKB；④ 换过网络或热点后 IP 会变，重新扫电脑上的二维码。"
+                    statusText.text = getString(R.string.err_unreachable, host, port)
                 }
             }
         }
@@ -374,10 +677,10 @@ class MainActivity : AppCompatActivity() {
     private fun scanLan() {
         val prefix = localPrefix()
         if (prefix == null) {
-            statusText.text = "没有连上 Wi-Fi。请先让手机和电脑连同一个 Wi-Fi。"
+            statusText.text = getString(R.string.err_no_wifi)
             return
         }
-        statusText.text = "正在扫描 $prefix.x 网段，大约 10 秒…"
+        statusText.text = getString(R.string.hint_scanning, prefix)
         scanBtn.isEnabled = false
         foundList.text = ""
         val found = java.util.Collections.synchronizedList(mutableListOf<String>())
@@ -404,7 +707,7 @@ class MainActivity : AppCompatActivity() {
     private fun onScanDone(hosts: List<String>) {
         scanBtn.isEnabled = true
         if (hosts.isEmpty()) {
-            statusText.text = "没找到电脑。确认电脑上的 PKB 正在运行，且手机和电脑在同一网络（同一 Wi‑Fi，或电脑连你手机的热点）。校园网、公司网常禁止设备互连，这种情况用手机热点最稳。"
+            statusText.text = getString(R.string.err_scan_none)
             return
         }
         val token = prefs.token
@@ -412,9 +715,9 @@ class MainActivity : AppCompatActivity() {
         if (token.isNotEmpty()) {
             val target = "http://${hosts.first()}:3004/?t=$token"
             addressInput.setText(target)
-            statusText.text = "找到 ${hosts.size} 台电脑，已自动填好地址，点「连接」即可。"
+            statusText.text = getString(R.string.hint_scan_found_auto, hosts.size)
         } else {
-            statusText.text = "找到 ${hosts.size} 台电脑。第一次使用需要把电脑上显示的完整地址粘贴进来（含令牌）。"
+            statusText.text = getString(R.string.hint_scan_found_manual, hosts.size)
         }
     }
 }

@@ -34,6 +34,8 @@ class Prefs(context: Context) {
         }
         set(value) = sp.edit().putString("device_id", value).apply()
 
+    /** 自填月套餐（MB），按 subId 分开存；0 表示没设 */
+
     var lastActivate: Int
         get() = sp.getInt("last_activate", 0)
         set(value) = sp.edit().putInt("last_activate", value).apply()
