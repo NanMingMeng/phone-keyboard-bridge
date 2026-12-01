@@ -299,6 +299,30 @@ document.addEventListener('visibilitychange', () => {
 const NUM_RE = /^(\d+)\)\s?/;
 let numSeeding = false;
 
+/* 发送前的文本整形（只影响发出去的内容，不改输入框里的显示）：
+   - 只有一条序号、没有 2) 3) 时，去掉这条序号，直接发纯文本；
+   - 顺带丢掉空的序号行（比如回车后留下没填内容的 "2) "）。 */
+function prepareOutgoingText(raw) {
+  if (!autoNumEl.checked) return raw;
+  const lines = String(raw).split('\n');
+  const kept = [];
+  const numberedAt = [];
+  lines.forEach((line) => {
+    const m = line.match(NUM_RE);
+    if (m && !line.slice(m[0].length).trim()) {
+      return;
+    }
+    if (m) numberedAt.push(kept.length);
+    kept.push(line);
+  });
+  if (numberedAt.length === 1) {
+    const i = numberedAt[0];
+    const m = kept[i].match(NUM_RE);
+    if (m) kept[i] = kept[i].slice(m[0].length);
+  }
+  return kept.join('\n');
+}
+
 function saveTextValue() {
   localStorage.setItem('phone-keyboard-text', textEl.value);
 }
@@ -424,7 +448,7 @@ async function sessionRequest(path) {
 async function syncSession() { try { await sessionRequest('/heartbeat'); } catch (error) { if (approved) { setConnState('已离线'); setStatus('电脑连接中断，请检查 PKB 是否仍在运行。', true); } else { showGate('连接失败', error.message || '无法连接电脑。', true); } approved = false; } }
 async function sendText(mode) {
   if (!approved) { showGate('尚未连接', '请等待电脑确认后再发送。', false); return; }
-  const text = textEl.value;
+  const text = prepareOutgoingText(textEl.value);
   if (!text.trim()) { setStatus('先输入一点文字。', true); return; }
   setBusy(true); setStatus('正在发送……');
   try {
