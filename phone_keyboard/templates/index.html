@@ -66,6 +66,32 @@
     .sub-btn.secondary { background:#2c2c2e; color:#f5f5f7; }
     .icon-btn.danger { background:#3a1f1f; }
   }
+
+  /* ---------- 常用语句片段 ---------- */
+  .snippet-bar { display:flex; gap:8px; overflow-x:auto; padding:0 0 10px;
+    -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+  .snippet-bar::-webkit-scrollbar { display:none; }
+  .snippet-chip { flex:none; max-width:52vw; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    padding:7px 13px; border-radius:999px; border:1px solid var(--border); background:var(--card);
+    color:var(--text); font-size:13px; line-height:1.4; cursor:pointer;
+    -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+  .snippet-chip:active { opacity:.6; }
+  .snippet-add { color:var(--primary); border-color:var(--primary); font-weight:700; }
+  .sn-overlay { position:fixed; inset:0; z-index:99999; background:rgba(15,32,58,.48);
+    display:flex; align-items:center; justify-content:center; padding:18px; }
+  .sn-card { width:100%; max-width:470px; max-height:86vh; overflow:auto; background:var(--card);
+    color:var(--text); border-radius:16px; padding:16px; box-shadow:0 12px 40px rgba(0,0,0,.25); }
+  .sn-card h3 { margin:0 0 10px; font-size:17px; }
+  .sn-label { display:block; margin:10px 0 4px; color:var(--muted); font-size:12px; }
+  .sn-input, .sn-textarea { width:100%; box-sizing:border-box; padding:10px 12px; border-radius:10px;
+    border:1px solid var(--border); background:var(--bg); color:var(--text); font-size:14px; outline:none; }
+  .sn-textarea { min-height:110px; resize:vertical; line-height:1.5; }
+  .sn-actions { display:flex; gap:10px; margin-top:14px; }
+  .sn-btn { flex:1; padding:11px; border-radius:10px; border:1px solid var(--border);
+    background:var(--card); color:var(--text); font-size:14px; cursor:pointer; }
+  .sn-btn.primary { border:0; background:var(--primary); color:#fff; font-weight:700; }
+  .sn-btn.danger { flex:none; border-color:var(--danger); color:var(--danger); padding:11px 14px; }
+
 </style>
 </head>
 <body>
@@ -78,6 +104,7 @@
   <button class="notify-btn" id="toHttpsBtn">去通知版页面</button>
 </header>
 <main>
+  <div class="snippet-bar" id="snippetBar"></div>
   <textarea id="text" autofocus placeholder="在这里打字，支持中文输入法和语音输入……"></textarea>
   <label class="row"><input type="checkbox" id="enter"> 粘贴后按回车发送</label>
   <label class="row"><input type="checkbox" id="autonum"> 自动序号（1) 2) 3)…）</label>
@@ -505,6 +532,264 @@ sendFileBtn.addEventListener('click', () => sendFile('paste'));
 saveFileBtn.addEventListener('click', () => sendFile('save'));
 retryBtn.addEventListener('click', async () => { retryBtn.disabled = true; try { await sessionRequest('/request-access'); } catch (error) { showGate('申请失败', error.message || '请稍后再试。', true); } finally { retryBtn.disabled = false; } });
 (async () => { refreshNotifyButton(); try { await sessionRequest('/session'); } catch (error) { showGate('连接失败', error.message || '请检查电脑端服务。', true); } setInterval(syncSession, 4000); })();
+
+/* ================= 常用语句片段（MVP） ================= */
+const SNIPPET_KEY = 'pkb-snippets';
+let snippets = [];
+let snLongPressed = false;
+
+function loadSnippets() {
+  try {
+    const raw = localStorage.getItem(SNIPPET_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    snippets = Array.isArray(arr)
+      ? arr.filter((x) => x && typeof x.text === 'string' && x.text.length > 0)
+      : [];
+  } catch (e) {
+    snippets = [];
+  }
+}
+
+function saveSnippets() {
+  try {
+    localStorage.setItem(SNIPPET_KEY, JSON.stringify(snippets));
+  } catch (e) {}
+}
+
+function closeSnippetModal() {
+  const el = document.getElementById('snippetModal');
+  if (el) el.remove();
+}
+
+function insertSnippet(item) {
+  if (!item || !item.text) return;
+  const val = textEl.value;
+  const start = (typeof textEl.selectionStart === 'number') ? textEl.selectionStart : val.length;
+  const end = (typeof textEl.selectionEnd === 'number') ? textEl.selectionEnd : start;
+  const before = val.slice(0, start);
+  let text = item.text;
+
+  // 光标所在行已有内容时先换行，避免和已有文字黏在一起
+  const curLine = before.slice(before.lastIndexOf('\n') + 1);
+  const lineEmpty = /^\s*$/.test(curLine) || /^\d+\)\s*$/.test(curLine);
+  if (!lineEmpty && !/\n$/.test(before)) {
+    text = '\n' + text;
+  }
+
+  textEl.value = val.slice(0, start) + text + val.slice(end);
+  const pos = start + text.length;
+  if (typeof textEl.setSelectionRange === 'function') textEl.setSelectionRange(pos, pos);
+  if (typeof saveTextValue === 'function') saveTextValue();
+  if (autoNumEl && autoNumEl.checked && typeof renumberLines === 'function') renumberLines();
+  textEl.focus();
+  if (typeof setStatus === 'function') setStatus('已插入：' + (item.title || '快捷语句'));
+}
+
+function openSnippetEditor(item) {
+  closeSnippetModal();
+  const isNew = !item;
+  const overlay = document.createElement('div');
+  overlay.id = 'snippetModal';
+  overlay.className = 'sn-overlay';
+
+  const card = document.createElement('div');
+  card.className = 'sn-card';
+
+  const heading = document.createElement('h3');
+  heading.textContent = isNew ? '添加快捷语句' : '编辑快捷语句';
+  card.appendChild(heading);
+
+  const nameLabel = document.createElement('label');
+  nameLabel.className = 'sn-label';
+  nameLabel.textContent = '名称（显示在按钮上，简短点）';
+  card.appendChild(nameLabel);
+
+  const nameInput = document.createElement('input');
+  nameInput.className = 'sn-input';
+  nameInput.maxLength = 30;
+  nameInput.placeholder = '例如：结论先行';
+  if (item) nameInput.value = item.title || '';
+  card.appendChild(nameInput);
+
+  const textLabel = document.createElement('label');
+  textLabel.className = 'sn-label';
+  textLabel.textContent = '内容（点一下按钮就插入到光标位置）';
+  card.appendChild(textLabel);
+
+  const textInput = document.createElement('textarea');
+  textInput.className = 'sn-textarea';
+  textInput.placeholder = '例如：先给结论，再讲理由，不要铺垫。';
+  if (item) textInput.value = item.text || '';
+  card.appendChild(textInput);
+
+  const actions = document.createElement('div');
+  actions.className = 'sn-actions';
+
+  if (!isNew) {
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'sn-btn danger';
+    delBtn.textContent = '删除';
+    delBtn.addEventListener('click', () => {
+      snippets = snippets.filter((x) => x !== item);
+      saveSnippets();
+      renderSnippetBar();
+      closeSnippetModal();
+      setStatus('已删除快捷语句。');
+    });
+    actions.appendChild(delBtn);
+  }
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'sn-btn';
+  cancelBtn.textContent = '取消';
+  cancelBtn.addEventListener('click', closeSnippetModal);
+  actions.appendChild(cancelBtn);
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'button';
+  saveBtn.className = 'sn-btn primary';
+  saveBtn.textContent = '保存';
+  saveBtn.addEventListener('click', () => {
+    const name = nameInput.value.trim();
+    const text = textInput.value;
+    if (!text.trim()) {
+      setStatus('内容不能为空。', true);
+      textInput.focus();
+      return;
+    }
+    const fallback = text.trim().replace(/\s+/g, ' ').slice(0, 12);
+    if (item) {
+      item.title = name || fallback;
+      item.text = text;
+    } else {
+      snippets.push({ id: 'sn-' + Date.now() + '-' + Math.floor(Math.random() * 1000), title: name || fallback, text: text });
+    }
+    saveSnippets();
+    renderSnippetBar();
+    closeSnippetModal();
+    setStatus('已保存快捷语句。');
+  });
+  actions.appendChild(saveBtn);
+  card.appendChild(actions);
+
+  overlay.appendChild(card);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeSnippetModal(); });
+  document.body.appendChild(overlay);
+}
+
+function openSnippetManager() {
+  closeSnippetModal();
+  const overlay = document.createElement('div');
+  overlay.id = 'snippetModal';
+  overlay.className = 'sn-overlay';
+  const card = document.createElement('div');
+  card.className = 'sn-card';
+
+  const heading = document.createElement('h3');
+  heading.textContent = '快捷语句';
+  card.appendChild(heading);
+
+  if (!snippets.length) {
+    const empty = document.createElement('p');
+    empty.style.cssText = 'color:var(--muted);font-size:13px;margin:0 0 10px';
+    empty.textContent = '还没有快捷语句。';
+    card.appendChild(empty);
+  }
+
+  snippets.forEach((item) => {
+    const row = document.createElement('div');
+    row.setAttribute('role', 'button');
+    row.style.cssText = 'display:block;width:100%;box-sizing:border-box;text-align:left;margin:0 0 8px;padding:10px 12px;'
+      + 'border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);cursor:pointer';
+    const t = document.createElement('div');
+    t.style.cssText = 'font-size:14px;font-weight:600;margin-bottom:2px';
+    t.textContent = item.title || '未命名';
+    const b = document.createElement('div');
+    b.style.cssText = 'font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    b.textContent = String(item.text).replace(/\s+/g, ' ');
+    row.appendChild(t);
+    row.appendChild(b);
+    row.addEventListener('click', () => openSnippetEditor(item));
+    card.appendChild(row);
+  });
+
+  const actions = document.createElement('div');
+  actions.className = 'sn-actions';
+
+  const addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'sn-btn primary';
+  addBtn.textContent = '＋ 添加';
+  addBtn.addEventListener('click', () => openSnippetEditor(null));
+  actions.appendChild(addBtn);
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'sn-btn';
+  closeBtn.textContent = '关闭';
+  closeBtn.addEventListener('click', closeSnippetModal);
+  actions.appendChild(closeBtn);
+
+  card.appendChild(actions);
+  overlay.appendChild(card);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) closeSnippetModal(); });
+  document.body.appendChild(overlay);
+}
+
+function renderSnippetBar() {
+  const bar = document.getElementById('snippetBar');
+  if (!bar) return;
+  bar.innerHTML = '';
+
+  snippets.forEach((item) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'snippet-chip';
+    chip.textContent = item.title || '快捷语句';
+    let lpTimer = null;
+    chip.addEventListener('touchstart', () => {
+      snLongPressed = false;
+      lpTimer = setTimeout(() => {
+        lpTimer = null;
+        snLongPressed = true;
+        openSnippetEditor(item);
+      }, 600);
+    }, { passive: true });
+    chip.addEventListener('touchend', () => { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } });
+    chip.addEventListener('touchmove', () => { if (lpTimer) { clearTimeout(lpTimer); lpTimer = null; } });
+    chip.addEventListener('contextmenu', (e) => { e.preventDefault(); openSnippetEditor(item); });
+    chip.addEventListener('click', (e) => {
+      e.preventDefault();
+      if (snLongPressed) { snLongPressed = false; return; }
+      insertSnippet(item);
+    });
+    bar.appendChild(chip);
+  });
+
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'snippet-chip snippet-add';
+  add.textContent = '＋';
+  add.title = '添加快捷语句';
+  add.setAttribute('aria-label', '添加快捷语句');
+  add.addEventListener('click', (e) => { e.preventDefault(); openSnippetEditor(null); });
+  bar.appendChild(add);
+
+  if (snippets.length) {
+    const manage = document.createElement('button');
+    manage.type = 'button';
+    manage.className = 'snippet-chip';
+    manage.textContent = '管理';
+    manage.addEventListener('click', (e) => { e.preventDefault(); openSnippetManager(); });
+    bar.appendChild(manage);
+  }
+}
+
+loadSnippets();
+renderSnippetBar();
+
 </script>
 </body>
 </html>
