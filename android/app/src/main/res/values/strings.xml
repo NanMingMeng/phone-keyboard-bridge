@@ -95,4 +95,6 @@
     <string name="computer_rename_title">给这台电脑起个名字</string>
     <string name="computer_save">保存</string>
     <string name="computer_cancel">取消</string>
+    <string name="recover_scanning">连不上 %1$s:%2$d，正在局域网里找这台电脑…</string>
+    <string name="recover_found">已找到这台电脑的新地址 %1$s:%2$d，正在重连…</string>
 </resources>

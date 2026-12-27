@@ -92,6 +92,9 @@ class MainActivity : AppCompatActivity() {
     private val scanPool = Executors.newFixedThreadPool(40)
     private val connectPool = Executors.newSingleThreadExecutor()
 
+    /** 上次已经为哪个 url 找过地址，避免连不上时反复扫描 */
+    private var recoveringFor = ""
+
     private val qrScanLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -581,7 +584,7 @@ class MainActivity : AppCompatActivity() {
         openUrl(c.url)
     }
 
-    /** 先探一下端口能不能连上，再切到网页；连不上就留在连接页说明原因。 */
+    /** 先探一下端口能不能连上，再切到网页；连不上就尝试按 token 找回电脑的新地址。 */
     private fun openUrl(url: String) {
         val uri = Uri.parse(url)
         val host = uri.host
@@ -600,8 +603,9 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
                 false
             }
-            runOnUiThread {
-                if (reachable) {
+            if (reachable) {
+                runOnUiThread {
+                    recoveringFor = ""
                     statusText.text = ""
                     showWeb()
                     // 页面改用 App 内置 assets，电脑地址通过 u 参数传入；
@@ -612,14 +616,37 @@ class MainActivity : AppCompatActivity() {
                     webView.loadUrl("file:///android_asset/index.html?u=" + url
                         + "&n=" + cname + "&c=" + cid)
                     PollService.start(this)
-                } else {
-                    prefs.lastOk = false
-                    showSetup()
-                    addressInput.setText(url)
-                    manualBox.visibility = View.VISIBLE
-                    manualToggle.text = getString(R.string.setup_manual_hide)
-                    statusText.text = getString(R.string.err_unreachable, host, port)
                 }
+                return@execute
+            }
+
+            // 连不上：可能手机热点重开后电脑换了 IP。
+            // 扫局域网，对端口通的每台 POST /heartbeat（带 X-Token），200 的就是认这个 token 的电脑。
+            val token = prefs.token
+            if (token.isNotEmpty() && recoveringFor != url) {
+                recoveringFor = url
+                val prefixes = candidatePrefixes(host)
+                if (prefixes.isNotEmpty()) {
+                    runOnUiThread { statusText.text = getString(R.string.recover_scanning, host, port) }
+                    val newHost = findHostByToken(prefixes, token, port)
+                    if (newHost != null && newHost != host) {
+                        updateComputerAddress(token, newHost, port)
+                        runOnUiThread {
+                            statusText.text = getString(R.string.recover_found, newHost, port)
+                            openUrl("http://$newHost:$port/?t=$token")
+                        }
+                        return@execute
+                    }
+                }
+            }
+
+            runOnUiThread {
+                prefs.lastOk = false
+                showSetup()
+                addressInput.setText(url)
+                manualBox.visibility = View.VISIBLE
+                manualToggle.text = getString(R.string.setup_manual_hide)
+                statusText.text = getString(R.string.err_unreachable, host, port)
             }
         }
     }
@@ -664,50 +691,136 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun localPrefix(): String? {
+    /** 本机所在的私网 /24 网段（可能有多个：热点 ap、已连 Wi-Fi），外加失效地址所在网段 */
+    private fun candidatePrefixes(failedHost: String?): List<String> {
+        val out = LinkedHashSet<String>()
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces()
             for (iface in interfaces) {
                 if (!iface.isUp || iface.isLoopback) continue
-                for (address in iface.inetAddresses) {
-                    if (address is Inet4Address && !address.isLoopbackAddress) {
-                        val ip = address.hostAddress ?: continue
-                        if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) {
+                for (addr in iface.interfaceAddresses) {
+                    val a = addr.address
+                    if (a is Inet4Address && !a.isLoopbackAddress) {
+                        val ip = a.hostAddress ?: continue
+                        val plen = addr.networkPrefixLength.toInt()
+                        // 排除 /30、/31、/32 这种点对点或隧道地址，它们扫 /24 没有意义
+                        if (plen in 8..28 &&
+                            (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172."))
+                        ) {
                             val parts = ip.split(".")
-                            if (parts.size == 4) return "${parts[0]}.${parts[1]}.${parts[2]}"
+                            if (parts.size == 4) out.add("${parts[0]}.${parts[1]}.${parts[2]}")
                         }
                     }
                 }
             }
         } catch (_: Exception) {
         }
-        return null
+        if (!failedHost.isNullOrEmpty()) {
+            val parts = failedHost.split(".")
+            if (parts.size == 4) out.add("${parts[0]}.${parts[1]}.${parts[2]}")
+        }
+        return out.toList()
+    }
+
+    /** 找“认这个 token”的电脑：端口通了就用 /heartbeat 试 token，200 即命中 */
+    private fun findHostByToken(prefixes: List<String>, token: String, port: Int): String? {
+        val found = java.util.concurrent.atomic.AtomicReference<String>(null)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val remaining = AtomicInteger(0)
+        for (p in prefixes) for (i in 1..254) remaining.incrementAndGet()
+        for (p in prefixes) {
+            for (i in 1..254) {
+                val host = "$p.$i"
+                scanPool.execute {
+                    try {
+                        if (found.get() == null) {
+                            Socket().use { socket ->
+                                socket.connect(InetSocketAddress(host, port), 450)
+                                if (found.get() == null && probeToken(host, port, token)) {
+                                    found.compareAndSet(null, host)
+                                    latch.countDown()
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        if (remaining.decrementAndGet() == 0) latch.countDown()
+                    }
+                }
+            }
+        }
+        try {
+            latch.await(15, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (_: Exception) {
+        }
+        return found.get()
+    }
+
+    /** 用 token 问一台电脑的 /heartbeat：200 = token 对得上（403 = 不是这台） */
+    private fun probeToken(host: String, port: Int, token: String): Boolean {
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            val u = java.net.URL("http://$host:$port/heartbeat")
+            conn = (u.openConnection() as java.net.HttpURLConnection)
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 1200
+            conn.readTimeout = 1200
+            conn.doOutput = true
+            conn.setRequestProperty("X-Token", token)
+            conn.setRequestProperty("X-Device-Id", prefs.deviceId)
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.outputStream.use { it.write("{}".toByteArray()) }
+            conn.responseCode == 200
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    /** 把 token 对应的那台电脑记录的地址改成新 IP（当前电脑同步更新 url/base） */
+    private fun updateComputerAddress(token: String, host: String, port: Int) {
+        val base = "http://$host:$port"
+        val full = "$base/?t=$token"
+        val list = prefs.computers()
+        val c = list.firstOrNull { it.token == token } ?: return
+        if (c.baseUrl == base) return
+        c.baseUrl = base
+        c.url = full
+        prefs.saveComputers(list)
+        if (prefs.activeComputerId == c.id) {
+            prefs.baseUrl = base
+            prefs.url = full
+        }
+        runOnUiThread { renderComputers() }
     }
 
     private fun scanLan() {
-        val prefix = localPrefix()
-        if (prefix == null) {
+        val prefixes = candidatePrefixes("")
+        if (prefixes.isEmpty()) {
             statusText.text = getString(R.string.err_no_wifi)
             return
         }
-        statusText.text = getString(R.string.hint_scanning, prefix)
+        statusText.text = getString(R.string.hint_scanning, prefixes.joinToString(" / "))
         scanBtn.isEnabled = false
         foundList.text = ""
         val found = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val remaining = AtomicInteger(254)
-        for (i in 1..254) {
-            val host = "$prefix.$i"
-            scanPool.execute {
-                try {
-                    Socket().use { socket ->
-                        socket.connect(InetSocketAddress(host, 3004), 500)
-                        found.add(host)
-                    }
-                } catch (_: Exception) {
-                } finally {
-                    if (remaining.decrementAndGet() == 0) {
-                        val snapshot = synchronized(found) { found.toList() }
-                        runOnUiThread { onScanDone(snapshot) }
+        val remaining = AtomicInteger(prefixes.size * 254)
+        for (p in prefixes) {
+            for (i in 1..254) {
+                val host = "$p.$i"
+                scanPool.execute {
+                    try {
+                        Socket().use { socket ->
+                            socket.connect(InetSocketAddress(host, 3004), 500)
+                            found.add(host)
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        if (remaining.decrementAndGet() == 0) {
+                            val snapshot = synchronized(found) { found.toList() }
+                            runOnUiThread { onScanDone(snapshot) }
+                        }
                     }
                 }
             }
