@@ -21,6 +21,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -35,6 +36,7 @@ import java.net.NetworkInterface
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
 
@@ -173,6 +175,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         prefs = Prefs(this)
+        migrateComputers()
 
         webView = findViewById(R.id.webView)
         setupScroll = findViewById(R.id.setupScroll)
@@ -353,6 +356,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         resumeBtn.visibility = if (prefs.url.isEmpty()) View.GONE else View.VISIBLE
+        renderComputers()
 
         // 第一次用（还没有地址）就把连接条件摊开，先让人看一遍
         if (prefs.url.isEmpty()) {
@@ -513,6 +517,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSetup() {
+        renderComputers()
         setupScroll.visibility = View.VISIBLE
         webView.visibility = View.GONE
         changeBtn.visibility = View.GONE
@@ -570,10 +575,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun connectTo(base: String, token: String, full: String) {
-        prefs.url = full
-        prefs.baseUrl = base
-        prefs.token = token
-        openUrl(full)
+        val c = upsertComputer(base, token, full)
+        activateComputer(c)
+        renderComputers()
+        openUrl(c.url)
     }
 
     /** 先探一下端口能不能连上，再切到网页；连不上就留在连接页说明原因。 */
@@ -599,8 +604,13 @@ class MainActivity : AppCompatActivity() {
                 if (reachable) {
                     statusText.text = ""
                     showWeb()
-                    // 页面改用 App 内置 assets，电脑地址通过 u 参数传入
-                    webView.loadUrl("file:///android_asset/index.html?u=" + url)
+                    // 页面改用 App 内置 assets，电脑地址通过 u 参数传入；
+                    // n=电脑名（页面显示）、c=电脑id（草稿与快捷语句按电脑分开）
+                    val active = prefs.computers().firstOrNull { it.id == prefs.activeComputerId }
+                    val cname = Uri.encode(active?.name ?: "")
+                    val cid = Uri.encode(active?.id ?: "")
+                    webView.loadUrl("file:///android_asset/index.html?u=" + url
+                        + "&n=" + cname + "&c=" + cid)
                     PollService.start(this)
                 } else {
                     prefs.lastOk = false
@@ -719,5 +729,161 @@ class MainActivity : AppCompatActivity() {
         } else {
             statusText.text = getString(R.string.hint_scan_found_manual, hosts.size)
         }
+    }
+
+    // ---------- 多台电脑：记住、切换、改名、删除 ----------
+
+    /** 老版本只存了一台电脑，升级后把它搬进列表 */
+    private fun migrateComputers() {
+        if (prefs.computers().isNotEmpty()) return
+        val url = prefs.url
+        if (url.isEmpty() || prefs.token.isEmpty()) return
+        val c = Computer(
+            id = "pc-" + UUID.randomUUID().toString().take(8),
+            name = "电脑 1",
+            url = url,
+            baseUrl = prefs.baseUrl,
+            token = prefs.token
+        )
+        prefs.saveComputers(listOf(c))
+        prefs.activeComputerId = c.id
+    }
+
+    /** 新增或更新一台电脑：同一令牌视为同一台（换 IP 时自动更新地址，不重复添加） */
+    private fun upsertComputer(base: String, token: String, full: String): Computer {
+        val list = prefs.computers()
+        val existing = list.firstOrNull { it.token == token }
+        if (existing != null) {
+            existing.url = full
+            existing.baseUrl = base
+            prefs.saveComputers(list)
+            return existing
+        }
+        val used = list.map { it.name }.toSet()
+        var n = list.size + 1
+        var name = "电脑 $n"
+        while (name in used) {
+            n++
+            name = "电脑 $n"
+        }
+        val c = Computer(
+            id = "pc-" + UUID.randomUUID().toString().take(8),
+            name = name,
+            url = full,
+            baseUrl = base,
+            token = token
+        )
+        list.add(c)
+        prefs.saveComputers(list)
+        return c
+    }
+
+    /** 把某台电脑设为当前活动电脑（url/base/token 三件套跟着切过去） */
+    private fun activateComputer(c: Computer) {
+        prefs.activeComputerId = c.id
+        prefs.url = c.url
+        prefs.baseUrl = c.baseUrl
+        prefs.token = c.token
+    }
+
+    private fun switchToComputer(c: Computer) {
+        activateComputer(c)
+        statusText.text = ""
+        renderComputers()
+        openUrl(c.url)
+    }
+
+    /** 画出连接页的「我的电脑」列表 */
+    private fun renderComputers() {
+        val box = findViewById<View>(R.id.computersBox) ?: return
+        val list = findViewById<LinearLayout>(R.id.computersList) ?: return
+        val items = prefs.computers()
+        list.removeAllViews()
+        if (items.isEmpty()) {
+            box.visibility = View.GONE
+            return
+        }
+        box.visibility = View.VISIBLE
+        val activeId = prefs.activeComputerId
+        items.forEach { c ->
+            val row = layoutInflater.inflate(R.layout.item_computer, list, false)
+            row.findViewById<TextView>(R.id.computerName).text = c.name
+            row.findViewById<TextView>(R.id.computerHost).text =
+                c.baseUrl.removePrefix("http://").removePrefix("https://")
+            val badge = row.findViewById<TextView>(R.id.computerBadge)
+            if (c.id == activeId) {
+                badge.visibility = View.VISIBLE
+                badge.text = getString(R.string.computer_current)
+            } else {
+                badge.visibility = View.GONE
+            }
+            row.setOnClickListener {
+                switchToComputer(c)
+            }
+            row.setOnLongClickListener {
+                showComputerMenu(c)
+                true
+            }
+            list.addView(row)
+        }
+    }
+
+    private fun showComputerMenu(c: Computer) {
+        val options = arrayOf(
+            getString(R.string.computer_menu_connect),
+            getString(R.string.computer_menu_rename),
+            getString(R.string.computer_menu_delete)
+        )
+        AlertDialog.Builder(this)
+            .setTitle(c.name)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> switchToComputer(c)
+                    1 -> renameComputer(c)
+                    2 -> deleteComputer(c)
+                }
+            }
+            .show()
+    }
+
+    private fun renameComputer(c: Computer) {
+        val input = EditText(this)
+        input.setText(c.name)
+        input.setSelection(c.name.length)
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        val wrap = android.widget.FrameLayout(this).apply {
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.computer_rename_title)
+            .setView(wrap)
+            .setPositiveButton(R.string.computer_save) { _, _ ->
+                val nn = input.text.toString().trim()
+                val list = prefs.computers()
+                list.firstOrNull { it.id == c.id }?.name = nn.ifEmpty { c.name }
+                prefs.saveComputers(list)
+                renderComputers()
+            }
+            .setNegativeButton(R.string.computer_cancel, null)
+            .show()
+    }
+
+    private fun deleteComputer(c: Computer) {
+        val list = prefs.computers()
+        list.removeAll { it.id == c.id }
+        prefs.saveComputers(list)
+        if (prefs.activeComputerId == c.id) {
+            prefs.activeComputerId = ""
+            if (list.isNotEmpty()) {
+                activateComputer(list.first())
+            } else {
+                prefs.url = ""
+                prefs.baseUrl = ""
+                prefs.token = ""
+            }
+            resumeBtn.visibility = if (prefs.url.isEmpty()) View.GONE else View.VISIBLE
+        }
+        renderComputers()
     }
 }

@@ -30,8 +30,8 @@ android {
         applicationId = "com.nanming.pkb"
         minSdk = 26
         targetSdk = 34
-        versionCode = 42
-        versionName = "1.6.4"
+        versionCode = 43
+        versionName = "1.6.5"
     }
 
     signingConfigs {

@@ -86,4 +86,13 @@
     <string name="err_scan_none">没找到电脑。确认电脑上的 PKB 正在运行，且手机和电脑在同一网络（同一 Wi‑Fi，或电脑连你手机的热点）。校园网、公司网常禁止设备互连，这种情况用手机热点最稳。</string>
     <string name="hint_scan_found_auto">找到 %1$d 台电脑，已自动填好地址，点「连接」即可。</string>
     <string name="hint_scan_found_manual">找到 %1$d 台电脑。第一次使用需要把电脑上显示的完整地址粘贴进来（含令牌）。</string>
+    <string name="setup_computers_title">我的电脑</string>
+    <string name="setup_computers_hint">点一下切换；长按可改名或删除</string>
+    <string name="computer_current">当前</string>
+    <string name="computer_menu_connect">连接到这台</string>
+    <string name="computer_menu_rename">改名</string>
+    <string name="computer_menu_delete">删除</string>
+    <string name="computer_rename_title">给这台电脑起个名字</string>
+    <string name="computer_save">保存</string>
+    <string name="computer_cancel">取消</string>
 </resources>

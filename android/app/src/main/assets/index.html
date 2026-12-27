@@ -136,6 +136,12 @@
 <div class="wake-banner" id="wakeBanner">电脑已呼叫这台手机，可以开始打字了</div>
 <footer>Phone Keyboard Bridge v1.5.0-app · LAN only</footer>
 <script>
+/* 电脑隔离：App 打开页面时带 ?c=<电脑id>&n=<电脑名>，草稿和快捷语句按电脑分开 */
+const __PKBC = (() => { try { return new URLSearchParams(location.search).get('c') || ''; } catch (e) { return ''; } })();
+const __PKBN = (() => { try { return (new URLSearchParams(location.search).get('n') || '').trim(); } catch (e) { return ''; } })();
+const DRAFT_KEY = __PKBC ? ('phone-keyboard-text-' + __PKBC) : 'phone-keyboard-text';
+const SNIPPET_KEY = __PKBC ? ('pkb-snippets-' + __PKBC) : 'pkb-snippets';
+
 /* 内置页面模式：
    - ?u=<完整远程地址> 由 App 传入，例如 http://10.0.0.2:3004/?t=xxx
    - 也兼容 ?base=&token= 形式
@@ -174,6 +180,7 @@ const autoNumEl = document.getElementById('autonum');
 const AUTONUM_KEY = 'phone-keyboard-autonum';;
 const statusEl = document.getElementById('status');
 const connStateEl = document.getElementById('connState');
+if (__PKBN) connStateEl.textContent = __PKBN + ' · ' + connStateEl.textContent;
 const enterEl = document.getElementById('enter');
 const imageEl = document.getElementById('image');
 const previewEl = document.getElementById('preview');
@@ -371,7 +378,7 @@ function prepareOutgoingText(raw) {
 }
 
 function saveTextValue() {
-  localStorage.setItem('phone-keyboard-text', textEl.value);
+  localStorage.setItem(DRAFT_KEY, textEl.value);
 }
 
 function setCaret(pos) {
@@ -410,7 +417,15 @@ function seedNumber(force) {
 /* 恢复开关状态 */
 if (localStorage.getItem(AUTONUM_KEY) === '1') autoNumEl.checked = true;
 
-const saved = localStorage.getItem('phone-keyboard-text');
+let saved = localStorage.getItem(DRAFT_KEY);
+if (!saved && __PKBC) {
+  const legacyDraft = localStorage.getItem('phone-keyboard-text');
+  if (legacyDraft) {
+    saved = legacyDraft;
+    localStorage.setItem(DRAFT_KEY, legacyDraft);
+    localStorage.removeItem('phone-keyboard-text');
+  }
+}
 if (saved) textEl.value = saved;
 
 /* 开启模式但记录为空时补上 1) */
@@ -472,7 +487,7 @@ autoNumEl.addEventListener('change', () => {
   textEl.focus();
 });
 function setStatus(message, isError) { statusEl.textContent = message; statusEl.classList.toggle('error', !!isError); }
-function setConnState(text) { connStateEl.textContent = text; }
+function setConnState(text) { connStateEl.textContent = (__PKBN ? __PKBN + ' · ' : '') + text; }
 function focusText(focus) {
   const t = (focus || '').trim();
   return t ? ('连接成功 · ' + t) : '连接成功';
@@ -502,7 +517,7 @@ async function sendText(mode) {
     const response = await fetch(api('/send'), { method:'POST', headers:{...headers,'Content-Type':'application/json'}, body:JSON.stringify({text,mode,enter:enterEl.checked}) });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || '发送失败');
-    if (mode === 'paste') { textEl.value = ''; localStorage.removeItem('phone-keyboard-text'); if (autoNumEl.checked) { seedNumber(true); } textEl.focus(); setStatus('已粘贴到电脑，输入框已清空。'); }
+    if (mode === 'paste') { textEl.value = ''; localStorage.removeItem(DRAFT_KEY); if (autoNumEl.checked) { seedNumber(true); } textEl.focus(); setStatus('已粘贴到电脑，输入框已清空。'); }
     else setStatus('已复制到电脑剪贴板。');
   } catch (error) { setStatus(error.message || '发送失败', true); } finally { setBusy(false); }
 }
@@ -541,7 +556,7 @@ function resetImageSelection() { imageEl.value = ''; previewEl.removeAttribute('
 function resetFileSelection() { fileEl.value = ''; fileActions.classList.remove('visible'); }
 pasteBtn.addEventListener('click', () => sendText('paste'));
 copyBtn.addEventListener('click', () => sendText('copy'));
-clearBtn.addEventListener('click', () => { textEl.value = ''; localStorage.removeItem('phone-keyboard-text'); if (autoNumEl.checked) { seedNumber(true); } textEl.focus(); setStatus('已清空。'); });
+clearBtn.addEventListener('click', () => { textEl.value = ''; localStorage.removeItem(DRAFT_KEY); if (autoNumEl.checked) { seedNumber(true); } textEl.focus(); setStatus('已清空。'); });
 imageBtn.addEventListener('click', () => imageEl.click());
 imageEl.addEventListener('change', () => { const file = imageEl.files[0]; if (!file) { resetImageSelection(); return; } resetFileSelection(); previewEl.src = URL.createObjectURL(file); previewWrap.classList.add('visible'); imageActions.classList.add('visible'); setStatus('已选择图片：' + file.name + '。请选择“粘贴图片”或“只保存图片”。'); });
 sendImageBtn.addEventListener('click', () => sendImage('paste'));
@@ -554,13 +569,21 @@ retryBtn.addEventListener('click', async () => { retryBtn.disabled = true; try {
 (async () => { refreshNotifyButton(); try { await sessionRequest('/session'); } catch (error) { showGate('连接失败', error.message || '请检查电脑端服务。', true); } setInterval(syncSession, 4000); })();
 
 /* ================= 常用语句片段（MVP） ================= */
-const SNIPPET_KEY = 'pkb-snippets';
 let snippets = [];
 let snLongPressed = false;
 
 function loadSnippets() {
   try {
-    const raw = localStorage.getItem(SNIPPET_KEY);
+    let raw = localStorage.getItem(SNIPPET_KEY);
+    // 升级兼容：旧版所有电脑共用一份片段，第一次按电脑分开时搬过来
+    if (!raw && __PKBC) {
+      const legacy = localStorage.getItem('pkb-snippets');
+      if (legacy) {
+        raw = legacy;
+        localStorage.setItem(SNIPPET_KEY, legacy);
+        localStorage.removeItem('pkb-snippets');
+      }
+    }
     const arr = raw ? JSON.parse(raw) : [];
     snippets = Array.isArray(arr)
       ? arr.filter((x) => x && typeof x.text === 'string' && x.text.length > 0)
