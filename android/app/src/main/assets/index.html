@@ -92,13 +92,30 @@
   .sn-btn.primary { border:0; background:var(--primary); color:#fff; font-weight:700; }
   .sn-btn.danger { flex:none; border-color:var(--danger); color:var(--danger); padding:11px 14px; }
 
+
+  /* ---------- 多电脑切换条（状态条旁的其它电脑） ---------- */
+  .device-bar { display:flex; align-items:center; gap:8px; margin-top:10px; overflow-x:auto;
+    -webkit-overflow-scrolling:touch; scrollbar-width:none; }
+  .device-bar::-webkit-scrollbar { display:none; }
+  .device-bar .conn-pill { margin-top:0; flex:0 1 auto; max-width:62%; overflow:hidden; }
+  .device-bar .conn-pill > span { display:block; min-width:0; overflow:hidden;
+    text-overflow:ellipsis; white-space:nowrap; }
+  .device-strip { display:flex; align-items:center; gap:8px; flex:none; }
+  .device-chip { flex:none; padding:5px 12px; border-radius:999px; border:1px solid var(--border);
+    background:var(--card); color:var(--text); font-size:12px; font-weight:650; white-space:nowrap;
+    cursor:pointer; -webkit-user-select:none; user-select:none; }
+  .device-chip:active { opacity:.6; }
+
 </style>
 </head>
 <body>
 <header>
   <h1>手机键盘桥</h1>
   <p>先在电脑上点一下目标输入框，再在手机上打字、选图片或发送文件。</p>
-  <div class="conn-pill" id="connState">等待连接</div>
+  <div class="device-bar" id="deviceBar">
+    <div class="conn-pill" id="connState"><span id="connText">等待连接</span></div>
+    <div class="device-strip" id="deviceStrip"></div>
+  </div>
   <button class="notify-btn" id="notifyBtn">开启系统通知</button>
   <button class="notify-btn" id="enableNotifyBtn">一键开启系统通知</button>
   <button class="notify-btn" id="toHttpsBtn">去通知版页面</button>
@@ -180,7 +197,8 @@ const autoNumEl = document.getElementById('autonum');
 const AUTONUM_KEY = 'phone-keyboard-autonum';;
 const statusEl = document.getElementById('status');
 const connStateEl = document.getElementById('connState');
-if (__PKBN) connStateEl.textContent = __PKBN + ' · ' + connStateEl.textContent;
+const connTextEl = document.getElementById('connText') || connStateEl;
+if (__PKBN) connTextEl.textContent = __PKBN + ' · ' + connTextEl.textContent;
 const enterEl = document.getElementById('enter');
 const imageEl = document.getElementById('image');
 const previewEl = document.getElementById('preview');
@@ -487,7 +505,7 @@ autoNumEl.addEventListener('change', () => {
   textEl.focus();
 });
 function setStatus(message, isError) { statusEl.textContent = message; statusEl.classList.toggle('error', !!isError); }
-function setConnState(text) { connStateEl.textContent = (__PKBN ? __PKBN + ' · ' : '') + text; }
+function setConnState(text) { connTextEl.textContent = (__PKBN ? __PKBN + ' · ' : '') + text; }
 function focusText(focus) {
   const t = (focus || '').trim();
   return t ? ('连接成功 · ' + t) : '连接成功';
@@ -832,6 +850,35 @@ function renderSnippetBar() {
 
 loadSnippets();
 renderSnippetBar();
+
+
+/* ================= 多电脑：状态条旁边列出其它电脑，点一下切过去 ================= */
+function renderDeviceStrip() {
+  const strip = document.getElementById('deviceStrip');
+  if (!strip) return;
+  strip.innerHTML = '';
+  if (!window.PkbComputers || typeof window.PkbComputers.list !== 'function') return;
+  let arr = [];
+  try { arr = JSON.parse(window.PkbComputers.list() || '[]'); } catch (e) { arr = []; }
+  if (!Array.isArray(arr) || arr.length <= 1) return;
+  let cur = '';
+  try { if (window.PkbComputers.activeId) cur = window.PkbComputers.activeId(); } catch (e) {}
+  if (!cur) cur = __PKBC || '';
+  arr.forEach(function (c) {
+    if (!c || !c.id || c.id === cur) return;
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'device-chip';
+    chip.textContent = c.name || '电脑';
+    chip.title = '切到 ' + (c.name || '电脑');
+    chip.addEventListener('click', function (e) {
+      e.preventDefault();
+      try { window.PkbComputers.switchTo(c.id); } catch (err) {}
+    });
+    strip.appendChild(chip);
+  });
+}
+renderDeviceStrip();
 
 </script>
 </body>

@@ -247,6 +247,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.addJavascriptInterface(PreviewBridge(this), "PkbPreview")
+        webView.addJavascriptInterface(ComputerBridge(this), "PkbComputers")
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
@@ -998,5 +999,29 @@ class MainActivity : AppCompatActivity() {
             resumeBtn.visibility = if (prefs.url.isEmpty()) View.GONE else View.VISIBLE
         }
         renderComputers()
+    }
+
+    // ---------- 供页面显示/切换其它电脑（JS 桥） ----------
+
+    /** 给页面的「已配对电脑」列表：只含 id 和名字 */
+    fun computersJsonForJs(): String {
+        val arr = org.json.JSONArray()
+        prefs.computers().forEach { c ->
+            arr.put(org.json.JSONObject().apply {
+                put("id", c.id)
+                put("name", c.name)
+            })
+        }
+        return arr.toString()
+    }
+
+    fun activeComputerIdForJs(): String = prefs.activeComputerId
+
+    /** 页面里点了另一台电脑：切过去（会重新加载页面） */
+    fun switchComputerFromPage(id: String): Boolean {
+        val c = prefs.computers().firstOrNull { it.id == id } ?: return false
+        if (c.id == prefs.activeComputerId) return false
+        runOnUiThread { switchToComputer(c) }
+        return true
     }
 }
