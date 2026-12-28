@@ -157,7 +157,8 @@
 const __PKBC = (() => { try { return new URLSearchParams(location.search).get('c') || ''; } catch (e) { return ''; } })();
 const __PKBN = (() => { try { return (new URLSearchParams(location.search).get('n') || '').trim(); } catch (e) { return ''; } })();
 const DRAFT_KEY = __PKBC ? ('phone-keyboard-text-' + __PKBC) : 'phone-keyboard-text';
-const SNIPPET_KEY = __PKBC ? ('pkb-snippets-' + __PKBC) : 'pkb-snippets';
+/* 快捷语句全局一份：所有电脑共用，不按电脑分开 */
+const SNIPPET_KEY = 'pkb-snippets';
 
 /* 内置页面模式：
    - ?u=<完整远程地址> 由 App 传入，例如 http://10.0.0.2:3004/?t=xxx
@@ -592,20 +593,37 @@ let snLongPressed = false;
 
 function loadSnippets() {
   try {
-    let raw = localStorage.getItem(SNIPPET_KEY);
-    // 升级兼容：旧版所有电脑共用一份片段，第一次按电脑分开时搬过来
-    if (!raw && __PKBC) {
-      const legacy = localStorage.getItem('pkb-snippets');
-      if (legacy) {
-        raw = legacy;
-        localStorage.setItem(SNIPPET_KEY, legacy);
-        localStorage.removeItem('pkb-snippets');
-      }
-    }
+    const raw = localStorage.getItem(SNIPPET_KEY);
     const arr = raw ? JSON.parse(raw) : [];
-    snippets = Array.isArray(arr)
-      ? arr.filter((x) => x && typeof x.text === 'string' && x.text.length > 0)
-      : [];
+    let list = Array.isArray(arr) ? arr : [];
+    let changed = false;
+
+    // 升级兼容：1.6.5~1.6.8 曾把快捷语句按电脑分桶（pkb-snippets-<电脑id>）。
+    // 快捷语句本来就是全局一份，这里把它们并回全局键，然后删掉那些分桶键。
+    try {
+      const bucketKeys = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k !== SNIPPET_KEY && k.indexOf('pkb-snippets-') === 0) bucketKeys.push(k);
+      }
+      bucketKeys.forEach(function (k) {
+        let part = [];
+        try { part = JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) {}
+        if (Array.isArray(part)) {
+          part.forEach(function (item) {
+            if (!item || typeof item.text !== 'string' || !item.text) return;
+            const dup = list.some(function (x) {
+              return x && x.text === item.text && (x.title || '') === (item.title || '');
+            });
+            if (!dup) { list.push(item); changed = true; }
+          });
+        }
+        localStorage.removeItem(k);
+      });
+    } catch (e) {}
+
+    snippets = list.filter((x) => x && typeof x.text === 'string' && x.text.length > 0);
+    if (changed) saveSnippets();
   } catch (e) {
     snippets = [];
   }
